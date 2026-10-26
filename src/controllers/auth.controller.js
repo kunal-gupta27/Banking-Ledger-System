@@ -15,7 +15,7 @@ async function userRegisterController(req, res){
     })
 
     if(isExists){
-        return res.this.status(422).json({
+        return res.status(422).json({
             message: "User already exits with email.",
             status:"failed"
         })

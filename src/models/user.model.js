@@ -71,6 +71,41 @@ const userSchema = new mongoose.Schema(
             default: false
         },
 
+        // Email OTP hash
+        emailOTPHash: {
+            type: String,
+            default: null,
+            select: false
+        },
+
+        // Email OTP expiration time
+        emailOTPExpiresAt: {
+            type: Date,
+            default: null,
+            select: false
+        },
+
+        // Failed OTP verification attempts
+        emailOTPAttempts: {
+            type: Number,
+            default: 0,
+            min: 0,
+            select: false
+        },
+
+        // Last OTP sent timestamp
+        emailOTPLastSentAt: {
+            type: Date,
+            default: null,
+            select: false
+        },
+
+        // Email verification timestamp
+        emailVerifiedAt: {
+            type: Date,
+            default: null
+        },
+
         // Failed login attempts
         failedLoginAttempts: {
             type: Number,

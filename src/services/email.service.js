@@ -1,84 +1,169 @@
-const nodemailer = require('nodemailer');
+const nodemailer = require("nodemailer");
 
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    type: 'OAuth2',
-    user: process.env.EMAIL_USER,
-    clientId: process.env.CLIENT_ID,
-    clientSecret: process.env.CLIENT_SECRET,
-    refreshToken: process.env.REFRESH_TOKEN,
-  },
-});
+// Check whether email service is enabled
+const EMAIL_ENABLED = process.env.EMAIL_ENABLED === "true";
 
-// Verify the connection configuration
-transporter.verify((error, success) => {
-  if (error) {
-    console.error('Error connecting to email server:', error);
-  } else {
-    console.log('Email server is ready to send messages');
-  }
-});
+let transporter = null;
 
-// Function to send email
-const sendEmail = async (to, subject, text, html) => {
-  try {
-    const info = await transporter.sendMail({
-      from: `"Backend Ledger" <${process.env.EMAIL_USER}>`, // sender address
-      to, // list of receivers
-      subject, // Subject line
-      text, // plain text body
-      html, // html body
+// Create transporter only when email is enabled
+if (EMAIL_ENABLED) {
+
+    transporter = nodemailer.createTransport({
+        service: "gmail",
+        auth: {
+            type: "OAuth2",
+            user: process.env.EMAIL_USER,
+            clientId: process.env.CLIENT_ID,
+            clientSecret: process.env.CLIENT_SECRET,
+            refreshToken: process.env.REFRESH_TOKEN,
+        },
     });
 
-    console.log('Message sent: %s', info.messageId);
-    console.log('Preview URL: %s', nodemailer.getTestMessageUrl(info));
-  } catch (error) {
-    console.error('Error sending email:', error);
-  }
+    // Verify email connection
+    transporter.verify((error) => {
+        if (error) {
+            console.error("Email connection failed:", error.message);
+        } else {
+            console.log("Email service is ready");
+        }
+    });
+
+} else {
+    console.log("Email service is disabled");
+}
+
+
+// Common function to send emails
+const sendEmail = async (to, subject, text, html) => {
+
+    // Skip sending email when disabled
+    if (!EMAIL_ENABLED) {
+        return;
+    }
+
+    try {
+
+        const info = await transporter.sendMail({
+            from: `"Backend Ledger" <${process.env.EMAIL_USER}>`,
+            to,
+            subject,
+            text,
+            html,
+        });
+
+        console.log("Email sent successfully:", info.messageId);
+
+    } catch (error) {
+        console.error("Email sending failed:", error.message);
+    }
 };
 
+
+// Registration email
 async function sendRegistrationEmail(userEmail, name) {
+
     const subject = "Welcome to Backend Ledger!";
-    
-    const text = `Hello ${name},\n\nThank you for registering at Backend Ledger.
-We're excited to have you on board!\n\nBest regards,\nThe Backend Ledger Team`;
 
-    const html = `<p>Hello ${name},</p>
-            <p>🎉 Welcome to Backend Ledger! Your registration has been completed successfully. We're excited to have you on board!</p>
-            <p>Thank you for joining us. We're committed to providing you with a secure and reliable experience.</p>
-            <p>Best regards,<br>The Backend Ledger Team</p>`;
+    const text = `Hello ${name},
+
+Thank you for registering at Backend Ledger.
+We're excited to have you on board!
+
+Best regards,
+The Backend Ledger Team`;
+
+    const html = `
+        <p>Hello ${name},</p>
+
+        <p>Welcome to Backend Ledger!</p>
+
+        <p>Your registration has been completed successfully.</p>
+
+        <p>Thank you for joining us.</p>
+
+        <p>Best regards,<br>The Backend Ledger Team</p>
+    `;
+
+    await sendEmail(userEmail, subject, text, html);
+}
+
+
+// Successful transaction email
+async function sendTransactionEmail(
+    userEmail,
+    name,
+    amount,
+    toAccount
+) {
+
+    const subject = "Transaction Successful!";
+
+    const text = `Hello ${name},
+
+Your transaction of ₹${amount} to account ${toAccount}
+was successful.
+
+Best regards,
+The Backend Ledger Team`;
+
+    const html = `
+        <p>Hello ${name},</p>
+
+        <p>Your transaction has been completed successfully.</p>
+
+        <p><strong>Amount:</strong> ₹${amount}</p>
+
+        <p><strong>Receiver Account:</strong> ${toAccount}</p>
+
+        <p>If you did not authorize this transaction,
+        please contact our support team immediately.</p>
+
+        <p>Best regards,<br>The Backend Ledger Team</p>
+    `;
 
     await sendEmail(userEmail, subject, text, html);
 }
 
 
-async function sendTransactionEmail(userEmail, name, amount, toAccount) {
-    const subject = 'Transaction Successful!';
-    const text = `Hello ${name},\n\nYour transaction of $${amount} to account ${toAccount} was successful.`;
+// Failed transaction email
+async function sendTransactionFailureEmail(
+    userEmail,
+    name,
+    amount,
+    toAccount
+) {
 
-    const html = `<p>Hello ${name},</p>
-              <p>🎉 Great news! Your transaction of ₹${amount} to account ${toAccount} has been completed successfully.</p>
-              <p>Thank you for choosing Backend Ledger. We appreciate your trust in our secure and reliable transaction system.</p>
-              <p>If you did not authorize this transaction, please contact our support team immediately.</p>
-              <p>Best regards,<br>The Backend Ledger Team</p>`;
+    const subject = "Transaction Failed";
 
+    const text = `Hello ${name},
 
-    await sendEmail(userEmail, subject, text, html);              
-}
+Your transaction of ₹${amount} to account ${toAccount}
+has failed.
 
-async function sendTransactionFailureEmail(userEmail, name, amount, toAccount) {
-    const subject = 'Transaction Failed';
+Please check your account details and try again.
 
-    const text = `Hello ${name},\n\nWe regret to inform you that your transaction of $${amount} to account ${toAccount} has failed.`;
+Best regards,
+The Backend Ledger Team`;
 
-    const html = `<p>Hello ${name},</p>
-    <p>We regret to inform you that your transaction of ₹${amount} to account ${toAccount} has failed.</p>
-    <p>Please check your account details and try again.</p>
-    <p>Best regards,<br>The Backend Ledger Team</p>`;
+    const html = `
+        <p>Hello ${name},</p>
+
+        <p>Your transaction has failed.</p>
+
+        <p><strong>Amount:</strong> ₹${amount}</p>
+
+        <p><strong>Receiver Account:</strong> ${toAccount}</p>
+
+        <p>Please check your account details and try again.</p>
+
+        <p>Best regards,<br>The Backend Ledger Team</p>
+    `;
 
     await sendEmail(userEmail, subject, text, html);
 }
+
+
+// Export email services
 module.exports = {
     sendRegistrationEmail,
     sendTransactionEmail,

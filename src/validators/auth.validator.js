@@ -1,5 +1,6 @@
 const { z } = require("zod");
 
+
 // Registration request validation
 const registerSchema = z.object({
 
@@ -38,7 +39,28 @@ const loginSchema = z.object({
 }).strict();
 
 
+// Email OTP verification validation
+const verifyEmailSchema = z.object({
+
+    otp: z.string({
+        error: "OTP must be a string"
+    })
+        .regex(
+            /^[0-9]{6}$/,
+            "OTP must contain exactly 6 digits"
+        )
+
+}).strict();
+
+
+// Resend email OTP validation
+const resendOTPSchema = z.object({}).strict();
+
+
+// Export validation schemas
 module.exports = {
     registerSchema,
-    loginSchema
+    loginSchema,
+    verifyEmailSchema,
+    resendOTPSchema
 };

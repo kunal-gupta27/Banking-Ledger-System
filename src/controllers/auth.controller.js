@@ -1,6 +1,6 @@
 const userModel = require("../models/user.model");
 const jwt = require("jsonwebtoken");
-const emailService = require("../services/email.service");
+const otpService = require("../services/otp.service");
 const AppError = require("../utils/AppError");
 
 
@@ -41,7 +41,7 @@ async function userRegisterController(req, res) {
         }
     );
 
-    // Step 4: Store token in secure cookie
+    // Step 4: Store token in HttpOnly cookie
     res.cookie("token", token, {
         httpOnly: true,
         secure: process.env.NODE_ENV === "production",
@@ -50,31 +50,47 @@ async function userRegisterController(req, res) {
         path: "/"
     });
 
-    // Step 5: Send registration response
-    res.status(201).json({
+    // Step 5: Automatically send verification OTP
+    let otpSent = false;
+
+    try {
+
+        const result = await otpService.sendVerificationOTP(
+            user._id
+        );
+
+        otpSent = result.success === true;
+
+    } catch (error) {
+
+        console.error("Registration OTP sending failed", {
+            name: error.name,
+            statusCode: error.statusCode
+        });
+
+    }
+
+    // Step 6: Return registration response
+    return res.status(201).json({
         success: true,
-        message: "User registered successfully",
+
+        message: otpSent
+            ? "User registered successfully. Verification OTP sent."
+            : "User registered successfully. Please request a new OTP.",
+
         user: {
             _id: user._id,
             name: user.name,
             email: user.email,
             isEmailVerified: user.isEmailVerified
+        },
+
+        verification: {
+            required: true,
+            otpSent,
+            expiresIn: otpSent ? "5 minutes" : null
         }
     });
-
-    // Step 6: Send welcome email
-    try {
-
-        await emailService.sendRegistrationEmail(
-            user.email,
-            user.name
-        );
-
-    } catch (error) {
-
-        console.error("Registration email failed");
-
-    }
 }
 
 
@@ -117,7 +133,7 @@ async function userLoginController(req, res) {
 
     res.cookie("token", token);
 
-    res.status(200).json({
+    return res.status(200).json({
         user: {
             _id: user._id,
             email: user.email,
@@ -128,7 +144,63 @@ async function userLoginController(req, res) {
 }
 
 
+/**
+ * Verify Email OTP Controller
+ * POST /api/auth/verify-email
+ */
+
+async function verifyEmailController(req, res) {
+
+    // Step 1: Get authenticated user ID
+    const userId = req.user._id;
+
+    // Step 2: Extract validated OTP
+    const { otp } = req.body;
+
+    // Step 3: Verify OTP using service layer
+    const result = await otpService.verifyEmailOTP(
+        userId,
+        otp
+    );
+
+    // Step 4: Return verification response
+    return res.status(200).json({
+        success: true,
+        message: result.message,
+        isEmailVerified: result.isEmailVerified,
+        emailVerifiedAt: result.emailVerifiedAt
+    });
+}
+
+
+/**
+ * Resend Email OTP Controller
+ * POST /api/auth/resend-otp
+ */
+
+async function resendOTPController(req, res) {
+
+    // Step 1: Get authenticated user ID
+    const userId = req.user._id;
+
+    // Step 2: Request new verification OTP
+    const result = await otpService.sendVerificationOTP(
+        userId
+    );
+
+    // Step 3: Return successful response
+    return res.status(200).json({
+        success: true,
+        message: result.message,
+        expiresIn: result.expiresIn
+    });
+}
+
+
+// Export controllers
 module.exports = {
     userRegisterController,
-    userLoginController
+    userLoginController,
+    verifyEmailController,
+    resendOTPController
 };

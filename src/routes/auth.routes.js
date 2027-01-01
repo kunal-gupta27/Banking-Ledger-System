@@ -5,8 +5,14 @@ const authController = require("../controllers/auth.controller");
 const validate = require("../middleware/validate.middleware");
 
 const {
+    authMiddleware
+} = require("../middleware/auth.middleware");
+
+const {
     registerSchema,
-    loginSchema
+    loginSchema,
+    verifyEmailSchema,
+    resendOTPSchema
 } = require("../validators/auth.validator");
 
 const router = express.Router();
@@ -25,6 +31,24 @@ router.post(
     "/login",
     validate(loginSchema),
     authController.userLoginController
+);
+
+
+// POST /api/auth/verify-email
+router.post(
+    "/verify-email",
+    authMiddleware,
+    validate(verifyEmailSchema),
+    authController.verifyEmailController
+);
+
+
+// POST /api/auth/resend-otp
+router.post(
+    "/resend-otp",
+    authMiddleware,
+    validate(resendOTPSchema),
+    authController.resendOTPController
 );
 
 

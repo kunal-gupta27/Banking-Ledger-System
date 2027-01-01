@@ -1,14 +1,18 @@
 const mongoose = require("mongoose");
 
-function connectToDb() {
-    mongoose.connect(process.env.MONGO_URI)
-        .then(() => {
-            console.log("server is connected to DB");
-        })
-        .catch((err) => {
-            console.log("Error connecting to DB", err);
-            process.exit(1);
+async function connectToDb() {
+    try {
+        await mongoose.connect(process.env.MONGO_URI, {
+            family: 4,
+            serverSelectionTimeoutMS: 15000
         });
+
+        console.log("MongoDB connected successfully");
+
+    } catch (error) {
+        console.error("MongoDB connection failed:", error.message);
+        process.exit(1);
+    }
 }
 
 module.exports = connectToDb;

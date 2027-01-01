@@ -1,84 +1,206 @@
-const userModel = require("../models/user.model")
-const jwt = require("jsonwebtoken")
-const emailService = require("../services/email.service")
+const userModel = require("../models/user.model");
+const jwt = require("jsonwebtoken");
+const otpService = require("../services/otp.service");
+const AppError = require("../utils/AppError");
+
 
 /**
- * - user register controller
- * - POST /api/auth/register
+ * User Registration Controller
+ * POST /api/auth/register
  */
-async function userRegisterController(req, res){
 
-    const {email, password, name} = req.body
+async function userRegisterController(req, res) {
 
-    const isExists = await userModel.findOne({
-        email:email
-    })
+    const { email, password, name } = req.body;
 
-    if(isExists){
-        return res.status(422).json({
-            message: "User already exits with email.",
-            status:"failed"
-        })
+    // Step 1: Check whether user already exists
+    const existingUser = await userModel.exists({ email });
+
+    if (existingUser) {
+        throw new AppError(
+            "User already exists with this email",
+            409
+        );
     }
 
+    // Step 2: Create new user
     const user = await userModel.create({
-        email, password, name
-    })
+        name,
+        email,
+        password
+    });
 
-    const token = jwt.sign({userId:user._id}, process.env.JWT_SECRET, {expiresIn: "3d"})
+    // Step 3: Generate JWT access token
+    const token = jwt.sign(
+        {
+            userId: user._id
+        },
+        process.env.JWT_SECRET,
+        {
+            expiresIn: "15m"
+        }
+    );
 
-    res.cookie("token", token)
+    // Step 4: Store token in HttpOnly cookie
+    res.cookie("token", token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "strict",
+        maxAge: 15 * 60 * 1000,
+        path: "/"
+    });
 
-    res.status(201).json({
-        user:{
-            _id:user._id,
-            email:user.email,
+    // Step 5: Automatically send verification OTP
+    let otpSent = false;
+
+    try {
+
+        const result = await otpService.sendVerificationOTP(
+            user._id
+        );
+
+        otpSent = result.success === true;
+
+    } catch (error) {
+
+        console.error("Registration OTP sending failed", {
+            name: error.name,
+            statusCode: error.statusCode
+        });
+
+    }
+
+    // Step 6: Return registration response
+    return res.status(201).json({
+        success: true,
+
+        message: otpSent
+            ? "User registered successfully. Verification OTP sent."
+            : "User registered successfully. Please request a new OTP.",
+
+        user: {
+            _id: user._id,
+            name: user.name,
+            email: user.email,
+            isEmailVerified: user.isEmailVerified
+        },
+
+        verification: {
+            required: true,
+            otpSent,
+            expiresIn: otpSent ? "5 minutes" : null
+        }
+    });
+}
+
+
+/**
+ * User Login Controller
+ * POST /api/auth/login
+ */
+
+async function userLoginController(req, res) {
+
+    const { email, password } = req.body;
+
+    const user = await userModel
+        .findOne({ email })
+        .select("+password");
+
+    if (!user) {
+        return res.status(401).json({
+            message: "Email or password is INVALID"
+        });
+    }
+
+    const isValidPassword = await user.comparePassword(password);
+
+    if (!isValidPassword) {
+        return res.status(401).json({
+            message: "Email or password is INVALID"
+        });
+    }
+
+    const token = jwt.sign(
+        {
+            userId: user._id
+        },
+        process.env.JWT_SECRET,
+        {
+            expiresIn: "3d"
+        }
+    );
+
+    res.cookie("token", token);
+
+    return res.status(200).json({
+        user: {
+            _id: user._id,
+            email: user.email,
             name: user.name
         },
         token
-    })
-
-    await emailService.sendRegistrationEmail(user.email, user.name)
+    });
 }
 
-/** 
- * - User Login Controller
- * - POST /api/auth/login
-*/
 
-async function userLoginController(req, res){
-    const {email, password} = req.body
+/**
+ * Verify Email OTP Controller
+ * POST /api/auth/verify-email
+ */
 
-    const user = await userModel.findOne({email}).select("+password")
+async function verifyEmailController(req, res) {
 
-    if(!user){
-        return res.status(401).json({
-            message: "Email or password is INVALID"
-        })
-    }
+    // Step 1: Get authenticated user ID
+    const userId = req.user._id;
 
-    const isvalidPassword = await user.comparePassword(password)
+    // Step 2: Extract validated OTP
+    const { otp } = req.body;
 
-    if(!isvalidPassword){
-        return res.status(401).json({
-            message: "Email or password is INVALID"
-        }) 
-    }
+    // Step 3: Verify OTP using service layer
+    const result = await otpService.verifyEmailOTP(
+        userId,
+        otp
+    );
 
-    const token = jwt.sign({userId:user._id}, process.env.JWT_SECRET, {expiresIn: "3d"})
-
-    res.cookie("token", token)
-
-    res.status(200).json({
-        user:{
-            _id:user._id,
-            email:user.email,
-            name: user.name
-        },
-        token
-    })
+    // Step 4: Return verification response
+    return res.status(200).json({
+        success: true,
+        message: result.message,
+        isEmailVerified: result.isEmailVerified,
+        emailVerifiedAt: result.emailVerifiedAt
+    });
 }
+
+
+/**
+ * Resend Email OTP Controller
+ * POST /api/auth/resend-otp
+ */
+
+async function resendOTPController(req, res) {
+
+    // Step 1: Get authenticated user ID
+    const userId = req.user._id;
+
+    // Step 2: Request new verification OTP
+    const result = await otpService.sendVerificationOTP(
+        userId
+    );
+
+    // Step 3: Return successful response
+    return res.status(200).json({
+        success: true,
+        message: result.message,
+        expiresIn: result.expiresIn
+    });
+}
+
+
+// Export controllers
 module.exports = {
     userRegisterController,
-    userLoginController
-}
+    userLoginController,
+    verifyEmailController,
+    resendOTPController
+};

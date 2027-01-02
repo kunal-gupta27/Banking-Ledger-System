@@ -5,8 +5,18 @@ const cookieParser = require("cookie-parser");
 const AppError = require("./utils/AppError");
 const errorMiddleware = require("./middleware/error.middleware");
 
+const {
+    generalLimiter
+} = require("./middleware/rateLimit.middleware");
+
+
 // Initialize Express application
 const app = express();
+
+
+// Global API rate limiter
+// Maximum 100 requests per minute per IP
+app.use("/api", generalLimiter);
 
 
 // Built-in middleware

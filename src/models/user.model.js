@@ -132,6 +132,14 @@ const userSchema = new mongoose.Schema(
             type: Date,
             default: null,
             select: false
+        },
+
+        // JWT token version
+        tokenVersion: {
+            type: Number,
+            default: 0,
+            min: 0,
+            select: false
         }
     },
     {
@@ -143,14 +151,25 @@ const userSchema = new mongoose.Schema(
 // Password hashing middleware
 userSchema.pre("save", async function () {
 
+    // Step 1: Skip if password is unchanged
     if (!this.isModified("password")) {
         return;
     }
 
-    this.password = await bcrypt.hash(this.password, 10);
+    // Step 2: Hash password
+    this.password = await bcrypt.hash(
+        this.password,
+        10
+    );
 
+    // Step 3: Update security fields after password change
     if (!this.isNew) {
+
+        // Record password modification timestamp
         this.passwordChangedAt = new Date();
+
+        // Increment JWT token version atomically
+        this.$inc("tokenVersion", 1);
     }
 });
 

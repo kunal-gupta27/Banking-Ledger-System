@@ -1,7 +1,61 @@
 const userModel = require("../models/user.model");
 const jwt = require("jsonwebtoken");
+const bcrypt = require("bcryptjs");
+
 const otpService = require("../services/otp.service");
+const loginService = require("../services/login.service");
+
+const AUTH_CONFIG = require("../config/auth.config");
 const AppError = require("../utils/AppError");
+
+
+// Generic authentication error message
+const INVALID_CREDENTIALS = "Invalid email or password";
+
+
+// Temporary hash for nonexistent user comparison
+const dummyPasswordHash = bcrypt.hashSync(
+    "DummyPasswordForLoginComparison",
+    10
+);
+
+
+/**
+ * Generate versioned JWT and store in HttpOnly cookie
+ */
+
+function generateTokenAndSetCookie(res, user) {
+
+    // Step 1: Validate token version
+    if (
+        !Number.isSafeInteger(user.tokenVersion) ||
+        user.tokenVersion < 0
+    ) {
+        throw new Error("Invalid user token version");
+    }
+
+    // Step 2: Generate JWT access token
+    const token = jwt.sign(
+        {
+            userId: user._id.toString(),
+            tokenVersion: user.tokenVersion
+        },
+        process.env.JWT_SECRET,
+        {
+            algorithm: "HS256",
+            expiresIn: AUTH_CONFIG.ACCESS_TOKEN_EXPIRY
+        }
+    );
+
+    // Step 3: Store JWT in HttpOnly cookie
+    res.cookie("token", token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production",
+        sameSite: "strict",
+        maxAge: AUTH_CONFIG.COOKIE_MAX_AGE,
+        path: "/"
+    });
+}
 
 
 /**
@@ -17,6 +71,7 @@ async function userRegisterController(req, res) {
     const existingUser = await userModel.exists({ email });
 
     if (existingUser) {
+
         throw new AppError(
             "User already exists with this email",
             409
@@ -30,27 +85,10 @@ async function userRegisterController(req, res) {
         password
     });
 
-    // Step 3: Generate JWT access token
-    const token = jwt.sign(
-        {
-            userId: user._id
-        },
-        process.env.JWT_SECRET,
-        {
-            expiresIn: "15m"
-        }
-    );
+    // Step 3: Generate versioned JWT
+    generateTokenAndSetCookie(res, user);
 
-    // Step 4: Store token in HttpOnly cookie
-    res.cookie("token", token, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === "production",
-        sameSite: "strict",
-        maxAge: 15 * 60 * 1000,
-        path: "/"
-    });
-
-    // Step 5: Automatically send verification OTP
+    // Step 4: Automatically send verification OTP
     let otpSent = false;
 
     try {
@@ -67,11 +105,11 @@ async function userRegisterController(req, res) {
             name: error.name,
             statusCode: error.statusCode
         });
-
     }
 
-    // Step 6: Return registration response
+    // Step 5: Return registration response
     return res.status(201).json({
+
         success: true,
 
         message: otpSent
@@ -95,7 +133,7 @@ async function userRegisterController(req, res) {
 
 
 /**
- * User Login Controller
+ * Advanced User Login Controller
  * POST /api/auth/login
  */
 
@@ -103,43 +141,130 @@ async function userLoginController(req, res) {
 
     const { email, password } = req.body;
 
+    // Step 1: Check bcrypt password byte limit
+    if (bcrypt.truncates(password)) {
+
+        throw new AppError(
+            INVALID_CREDENTIALS,
+            401
+        );
+    }
+
+    // Step 2: Fetch required security fields
     const user = await userModel
         .findOne({ email })
-        .select("+password");
+        .select("+password +failedLoginAttempts +lockUntil");
 
+    // Step 3: Reduce timing differences
     if (!user) {
-        return res.status(401).json({
-            message: "Email or password is INVALID"
-        });
+
+        await bcrypt.compare(
+            password,
+            dummyPasswordHash
+        );
+
+        throw new AppError(
+            INVALID_CREDENTIALS,
+            401
+        );
     }
 
-    const isValidPassword = await user.comparePassword(password);
-
-    if (!isValidPassword) {
-        return res.status(401).json({
-            message: "Email or password is INVALID"
-        });
-    }
-
-    const token = jwt.sign(
-        {
-            userId: user._id
-        },
-        process.env.JWT_SECRET,
-        {
-            expiresIn: "3d"
-        }
+    // Step 4: Compare password
+    const isValidPassword = await user.comparePassword(
+        password
     );
 
-    res.cookie("token", token);
+    // Step 5: Check account status
+    if (user.status !== "ACTIVE") {
 
+        throw new AppError(
+            INVALID_CREDENTIALS,
+            401
+        );
+    }
+
+    // Step 6: Check temporary account lock
+    if (user.isAccountLocked()) {
+
+        throw new AppError(
+            INVALID_CREDENTIALS,
+            401
+        );
+    }
+
+    // Step 7: Record failed login attempt
+    if (!isValidPassword) {
+
+        try {
+
+            await loginService.recordFailedLogin(
+                user._id,
+                user.password
+            );
+
+        } catch (error) {
+
+            if (error.statusCode !== 401) {
+                throw error;
+            }
+        }
+
+        throw new AppError(
+            INVALID_CREDENTIALS,
+            401
+        );
+    }
+
+    // Step 8: Atomically record successful login
+    let authenticatedUser;
+
+    try {
+
+        authenticatedUser =
+            await loginService.recordSuccessfulLogin(
+                user._id,
+                user.password
+            );
+
+    } catch (error) {
+
+        if (error.statusCode === 401) {
+
+            throw new AppError(
+                INVALID_CREDENTIALS,
+                401
+            );
+        }
+
+        throw error;
+    }
+
+    // Step 9: Generate versioned JWT
+    generateTokenAndSetCookie(
+        res,
+        authenticatedUser
+    );
+
+    // Step 10: Return public user information
     return res.status(200).json({
+
+        success: true,
+
+        message: "Login successful",
+
         user: {
-            _id: user._id,
-            email: user.email,
-            name: user.name
+            _id: authenticatedUser._id,
+            name: authenticatedUser.name,
+            email: authenticatedUser.email,
+            isEmailVerified:
+                authenticatedUser.isEmailVerified,
+            lastLoginAt:
+                authenticatedUser.lastLoginAt
         },
-        token
+
+        verification: {
+            required: !authenticatedUser.isEmailVerified
+        }
     });
 }
 
@@ -151,19 +276,15 @@ async function userLoginController(req, res) {
 
 async function verifyEmailController(req, res) {
 
-    // Step 1: Get authenticated user ID
     const userId = req.user._id;
 
-    // Step 2: Extract validated OTP
     const { otp } = req.body;
 
-    // Step 3: Verify OTP using service layer
     const result = await otpService.verifyEmailOTP(
         userId,
         otp
     );
 
-    // Step 4: Return verification response
     return res.status(200).json({
         success: true,
         message: result.message,
@@ -180,15 +301,12 @@ async function verifyEmailController(req, res) {
 
 async function resendOTPController(req, res) {
 
-    // Step 1: Get authenticated user ID
     const userId = req.user._id;
 
-    // Step 2: Request new verification OTP
     const result = await otpService.sendVerificationOTP(
         userId
     );
 
-    // Step 3: Return successful response
     return res.status(200).json({
         success: true,
         message: result.message,
